@@ -491,7 +491,7 @@ Do not update validity timestamps by guessing. If source event order or time is 
 
 1. Pause inventory movement publication to Gold.
 2. Capture the source event, `event_id`, primary key, before/after payload, replica identity configuration, and table snapshots.
-3. Verify that `public.inventory` uses the documented `REPLICA IDENTITY FULL` setting.
+3. Verify that `public.inventory` uses the documented `REPLICA IDENTITY FULL` setting and that `dbz_ecommerce_publication` has `publish_generated_columns = stored` (required so STORED `quantity_available` is publishable under FULL replica identity).
 4. Recompute expected movement identity and delta from the original event.
 5. Repair using event-ID-keyed idempotent `MERGE` or rebuild the affected inventory movement range from retained Bronze events.
 6. Reconcile current inventory state separately from historical movement completeness.

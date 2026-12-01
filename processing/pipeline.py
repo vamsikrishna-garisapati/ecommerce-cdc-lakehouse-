@@ -1,4 +1,4 @@
-"""Bounded Bronze → Silver/Gold processing run."""
+"""Bounded Bronze → Silver/Gold processing run with M4 reliability gates."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from processing.deduplication.events import (
     ConflictingEventError,
     dedupe_by_event_id,
     latest_per_business_key,
+    order_events,
 )
 from processing.discovery.manifests import (
     ValidatedManifest,
@@ -27,15 +28,25 @@ from processing.discovery.manifests import (
 )
 from processing.gold.facts import (
     ensure_gold_tables,
+    refresh_daily_sales,
+    refresh_dim_customer,
+    refresh_dim_product,
     refresh_fact_orders,
     refresh_fact_payments,
+    refresh_payment_performance,
 )
+from processing.gold.inventory_movements import apply_inventory_movements
 from processing.normalization.debezium import (
     CanonicalEvent,
     QuarantineRecord,
     normalize_wrapper,
 )
+from processing.quality.checks import run_quality_suite
 from processing.silver.current_state import ensure_silver_tables, merge_current_state
+from processing.silver.customer_history import (
+    apply_customer_scd2,
+    ensure_customer_history_table,
+)
 from processing.silver.staging import staging_row_from_event
 from processing.spark.session import build_spark_session
 from processing.table_specs import SOURCE_TABLES
@@ -108,6 +119,9 @@ def run_processing(cfg: ProcessingConfig | None = None) -> dict[str, Any]:
         "events_deduplicated": 0,
         "silver_tables": {},
         "gold_tables": {},
+        "customer_history": {},
+        "inventory_movements": {},
+        "quality": {},
         "status": "STARTED",
     }
 
@@ -126,7 +140,6 @@ def run_processing(cfg: ProcessingConfig | None = None) -> dict[str, Any]:
     summary["records_valid"] = len(events)
     summary["records_quarantined"] = len(quarantine)
     if quarantine:
-        # Soft warn for MVP; critical quarantine rates can fail later.
         logger.warning("quarantined_records count=%s", len(quarantine))
         for q in quarantine[:20]:
             logger.warning(
@@ -149,9 +162,12 @@ def run_processing(cfg: ProcessingConfig | None = None) -> dict[str, Any]:
         )
         raise
     summary["events_deduplicated"] = dup_count
+
+    # Current-state merges may reduce to latest per key AFTER history/movements
+    # have been derived from the full ordered sequence (PROCESSING §8.4).
+    ordered_all = order_events(deduped)
     latest = latest_per_business_key(deduped)
 
-    # Stage rows per source table.
     staged: dict[str, list[dict[str, Any]]] = defaultdict(list)
     processed_at = datetime.now(tz=UTC)
     for event in latest:
@@ -164,6 +180,7 @@ def run_processing(cfg: ProcessingConfig | None = None) -> dict[str, Any]:
     spark = build_spark_session(cfg)
     try:
         ensure_silver_tables(spark, cfg.iceberg_catalog_name)
+        ensure_customer_history_table(spark, cfg.iceberg_catalog_name)
         ensure_gold_tables(spark, cfg.iceberg_catalog_name)
 
         for table, rows in staged.items():
@@ -179,12 +196,60 @@ def run_processing(cfg: ProcessingConfig | None = None) -> dict[str, Any]:
                 "row_count": count,
             }
 
+        # Full ordered sequences for event-derived side effects.
+        summary["customer_history"] = apply_customer_scd2(
+            spark,
+            cfg.iceberg_catalog_name,
+            ordered_all,
+            processed_at=processed_at,
+        )
+        summary["inventory_movements"] = apply_inventory_movements(
+            spark,
+            cfg.iceberg_catalog_name,
+            ordered_all,
+            processed_at=processed_at,
+        )
+
+        summary["gold_tables"]["dim_customer"] = {
+            "row_count": refresh_dim_customer(spark, cfg.iceberg_catalog_name)
+        }
+        summary["gold_tables"]["dim_product"] = {
+            "row_count": refresh_dim_product(spark, cfg.iceberg_catalog_name)
+        }
         summary["gold_tables"]["fact_orders"] = {
             "row_count": refresh_fact_orders(spark, cfg.iceberg_catalog_name)
         }
         summary["gold_tables"]["fact_payments"] = {
             "row_count": refresh_fact_payments(spark, cfg.iceberg_catalog_name)
         }
+        summary["gold_tables"]["daily_sales"] = {
+            "row_count": refresh_daily_sales(spark, cfg.iceberg_catalog_name)
+        }
+        summary["gold_tables"]["payment_performance"] = {
+            "row_count": refresh_payment_performance(spark, cfg.iceberg_catalog_name)
+        }
+        summary["gold_tables"]["fact_inventory_movements"] = {
+            "row_count": summary["inventory_movements"].get("row_count", 0)
+        }
+
+        quality = run_quality_suite(spark, cfg.iceberg_catalog_name)
+        summary["quality"] = quality.to_dict()
+        if not quality.passed:
+            summary["status"] = "FAILED"
+            summary["failure"] = "quality_gate"
+            summary["completed_at"] = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            write_run_record(
+                store,
+                control_prefix=cfg.control_prefix,
+                run_id=run_id,
+                record=summary,
+            )
+            logger.error(
+                "processing_run_failed_quality run_id=%s failures=%s",
+                run_id,
+                len(quality.critical_failures),
+            )
+            return summary
     finally:
         spark.stop()
 

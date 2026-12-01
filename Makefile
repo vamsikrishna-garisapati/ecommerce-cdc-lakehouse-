@@ -14,8 +14,10 @@ export JAVA_HOME
 export AWS_EC2_METADATA_DISABLED ?= true
 
 .PHONY: help sync up-postgres up-m1 up-m2 down wait-m1 wait-m2 cdc-prereqs register-connector \
-	verify-snapshot verify-cdc-ops verify-bronze verify-silver seed-smoke m1-demo m2-demo m3-demo \
+	verify-snapshot verify-cdc-ops verify-bronze verify-silver verify-m4 seed-smoke \
+	m1-demo m2-demo m3-demo m4-demo \
 	bronze-writer bronze-fi bootstrap-minio ensure-spark-jars process-bronze process-bronze-replay \
+	simulate simulate-smoke test-m4 \
 	logs-m1 logs-m2 java-connect
 
 help:
@@ -26,6 +28,8 @@ help:
 	@echo "     make verify-bronze | make bronze-fi | make m2-demo"
 	@echo "M3:  make ensure-spark-jars | make process-bronze | make verify-silver"
 	@echo "     make process-bronze-replay | make m3-demo"
+	@echo "M4:  make simulate | make process-bronze | make verify-m4 | make m4-demo"
+	@echo "     make test-m4"
 	@echo "Ops: make logs-m1 | make logs-m2 | make java-connect | make down"
 
 sync:
@@ -71,6 +75,9 @@ verify-bronze:
 
 verify-silver:
 	cd "$(REPO_ROOT)" && uv run python "$(SCRIPTS)/verify_silver.py"
+
+verify-m4:
+	cd "$(REPO_ROOT)" && uv run python "$(SCRIPTS)/verify_m4.py"
 
 bootstrap-minio:
 	cd "$(REPO_ROOT)" && uv run python "$(SCRIPTS)/bootstrap_minio_bucket.py"
@@ -123,3 +130,37 @@ m3-demo: sync ensure-spark-jars
 	$(MAKE) process-bronze-replay
 	$(MAKE) verify-silver
 	@echo "M3 demo complete."
+
+# Finite Postgres transaction workload for live CDC (requires running Postgres + seed).
+SIMULATOR_PROFILE ?= smoke
+SIMULATOR_RATE ?= 2
+SIMULATOR_DURATION ?= 30
+SIMULATOR_SEED ?= 42
+
+simulate:
+	cd "$(REPO_ROOT)" && uv run ecommerce-simulate \
+		--profile "$(SIMULATOR_PROFILE)" \
+		--rate "$(SIMULATOR_RATE)" \
+		--duration "$(SIMULATOR_DURATION)" \
+		--seed "$(SIMULATOR_SEED)"
+
+simulate-smoke:
+	$(MAKE) simulate SIMULATOR_PROFILE=smoke SIMULATOR_RATE=2 SIMULATOR_DURATION=30
+
+test-m4:
+	cd "$(REPO_ROOT)" && uv run pytest tests/unit/test_customer_scd2.py \
+		tests/unit/test_inventory_movements.py \
+		tests/unit/test_data_quality.py \
+		tests/unit/test_transaction_simulator.py \
+		tests/unit/test_reliability_replay.py \
+		tests/unit/test_normalizer.py -q
+
+# M4 demo: process Bronze with SCD2/movements/DQ, verify, force-replay for idempotency.
+m4-demo: sync ensure-spark-jars test-m4
+	@echo "Processing Bronze with M4 reliability path (SCD2, movements, DQ)..."
+	$(MAKE) process-bronze
+	$(MAKE) verify-m4
+	@echo "Replaying same manifests (force) to assert idempotent history/movements..."
+	$(MAKE) process-bronze-replay
+	$(MAKE) verify-m4
+	@echo "M4 demo complete."

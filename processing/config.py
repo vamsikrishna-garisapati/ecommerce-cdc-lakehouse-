@@ -94,5 +94,5 @@ class ProcessingConfig:
             jar_dir=jar_dir,
             max_manifests=_int(os.getenv("PROCESSING_MAX_MANIFESTS"), 10_000),
             force_replay=replay,
-            app_name=os.getenv("SPARK_APP_NAME", "ecommerce-m3-process-bronze"),
+            app_name=os.getenv("SPARK_APP_NAME", "ecommerce-m4-process-bronze"),
         )

@@ -282,7 +282,15 @@ FOR TABLE
     public.orders,
     public.order_items,
     public.payments,
-    public.inventory;
+    public.inventory
+WITH (publish_generated_columns = stored);
+```
+
+`publish_generated_columns = stored` is required on PostgreSQL 18 because `public.inventory` uses `REPLICA IDENTITY FULL` and includes the STORED generated column `quantity_available`. Without publishing that column, PostgreSQL rejects inventory `UPDATE`/`DELETE` with *Replica identity must not contain unpublished generated columns*. Existing publications can be fixed with:
+
+```sql
+ALTER PUBLICATION dbz_ecommerce_publication
+SET (publish_generated_columns = stored);
 ```
 
 Create the publication manually **or** allow Debezium to create it, according to the connector configuration. Do not do both. The MVP architecture assumes a pre-created publication and a connector configuration that does not attempt to create a conflicting publication.
@@ -297,7 +305,7 @@ All seven source tables have primary keys. Use the default replica identity for 
 ALTER TABLE public.inventory REPLICA IDENTITY FULL;
 ```
 
-`inventory` needs before/after values to derive stock movement deltas. `REPLICA IDENTITY FULL` can increase WAL volume, so do not enable it on every table without a documented requirement.
+`inventory` needs before/after values to derive stock movement deltas. `REPLICA IDENTITY FULL` can increase WAL volume, so do not enable it on every table without a documented requirement. Pair FULL with `publish_generated_columns = stored` on the publication so `quantity_available` remains publishable under PostgreSQL 18.
 
 For other tables, do not assume that every update event contains a complete `before` image. With the default replica identity, the before image may contain only the primary key or otherwise be limited by PostgreSQL/Debezium behaviour. Downstream logic must use `after` for current state and only rely on before-image fields when the connector actually provides them.
 

@@ -21,4 +21,4 @@ Topics produced with `topic.prefix=ecommerce`:
 - `ecommerce.public.payments`
 - `ecommerce.public.inventory`
 
-Publication `dbz_ecommerce_publication` is pre-created (seven business tables only). `publication.autocreate.mode=disabled` prevents conflicting auto-creation.
+Publication `dbz_ecommerce_publication` is pre-created (seven business tables only) with `publish_generated_columns = stored` so inventory `REPLICA IDENTITY FULL` can include STORED `quantity_available`. `publication.autocreate.mode=disabled` prevents conflicting auto-creation.

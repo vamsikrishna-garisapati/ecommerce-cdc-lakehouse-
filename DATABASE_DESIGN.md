@@ -507,6 +507,8 @@ CREATE TABLE public.inventory (
 ALTER TABLE public.inventory REPLICA IDENTITY FULL;
 ```
 
+Because `quantity_available` is a STORED generated column and FULL replica identity includes every column, the Debezium publication must also publish stored generated columns (`publish_generated_columns = stored`). Otherwise PostgreSQL blocks inventory updates while logical replication is configured.
+
 ### 6.9 Updated-at triggers
 
 Attach the common trigger to tables that expose `updated_at`:
@@ -637,8 +639,11 @@ FOR TABLE
     public.orders,
     public.order_items,
     public.payments,
-    public.inventory;
+    public.inventory
+WITH (publish_generated_columns = stored);
 ```
+
+`publish_generated_columns = stored` is mandatory alongside inventory `REPLICA IDENTITY FULL`: PostgreSQL includes STORED generated columns (here `quantity_available`) in a FULL replica identity, and rejects updates when those columns are unpublished. See PostgreSQL 18 [generated column replication](https://www.postgresql.org/docs/18/logical-replication-gencols.html).
 
 Publication creation and Debezium connector startup must be coordinated with the connector configuration. Do not create conflicting publications manually and through connector auto-creation at the same time.
 
@@ -1105,7 +1110,8 @@ ecommerce-cdc-lakehouse/
 │   ├── migrations/
 │   │   ├── 001_create_source_tables.sql
 │   │   ├── 002_create_indexes.sql
-│   │   └── 003_configure_cdc_replica_identity.sql
+│   │   ├── 003_configure_cdc_replica_identity.sql
+│   │   └── 004_publish_generated_columns.sql
 │   ├── seed/
 │   │   ├── generate_seed.py
 │   │   ├── profiles.py

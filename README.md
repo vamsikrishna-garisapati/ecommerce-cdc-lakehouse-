@@ -2,11 +2,11 @@
 
 PostgreSQL → Debezium → Kafka → MinIO Bronze → Spark/Iceberg Silver+Gold (local) → (planned) AWS.
 
-CDC from an OLTP e-commerce schema with durable Kafka transport, immutable Bronze landing, and local lakehouse processing. **M0–M3 are runnable today**. Airflow and AWS remain M4+.
+CDC from an OLTP e-commerce schema with durable Kafka transport, immutable Bronze landing, and local lakehouse processing. **M0–M4 are runnable today**. Airflow and AWS remain M5+.
 
 | | |
 |---|---|
-| **Status** | M0–M3 complete · M4+ planned |
+| **Status** | M0–M4 complete · M5+ planned |
 | **Run locally** | Docker Compose · uv · Make |
 | **Delivery model** | At-least-once + deterministic dedupe / idempotent processing (not distributed exactly-once) |
 
@@ -40,7 +40,7 @@ flowchart TD
 | **Source** | PostgreSQL OLTP (`customers`, `sellers`, `products`, `orders`, `order_items`, `payments`, `inventory`) |
 | **CDC** | Debezium snapshot + ongoing WAL capture → Kafka topics `ecommerce.public.*` |
 | **Bronze** | Immutable Debezium JSONL.gz + manifests in MinIO (`bronze/source=postgres/...`) |
-| **Silver / Gold** | Iceberg `*_current` (MERGE) + starter Gold `fact_orders` / `fact_payments` |
+| **Silver / Gold** | Iceberg `*_current` MERGE + `customer_history` (SCD2) + Gold facts/dims/aggregates + DQ gates |
 
 Local stack first; the AWS path is hybrid and cost-bounded (S3 + Glue + Athena — no always-on MSK/MWAA/EMR). Details: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -122,6 +122,27 @@ make process-bronze-replay   # same inputs; MERGE/markers stay idempotent
 
 Or: `make m3-demo` (process → verify → force replay → verify).
 
+### M4 — Data reliability
+
+Extends processing with SCD Type 2 `customer_history`, `fact_inventory_movements`, Gold dims/aggregates, critical DQ gates (block success markers), and a Postgres transaction simulator for live CDC.
+
+```bash
+# Unit coverage for SCD2 / movements / DQ / simulator
+make test-m4
+
+# Live SQL load against Postgres (stack must be up + seeded)
+make simulate-smoke
+# or: make simulate SIMULATOR_PROFILE=smoke SIMULATOR_RATE=2 SIMULATOR_DURATION=30
+
+# After Bronze has data (and optionally after simulate + bronze-writer):
+make process-bronze
+make verify-m4
+make process-bronze-replay
+make verify-m4
+```
+
+Or: `make m4-demo` (unit tests → process → verify-m4 → force replay → verify-m4).
+
 Host endpoints: Kafka `127.0.0.1:9092`, Connect `127.0.0.1:8083`, MinIO API `127.0.0.1:9000`, console `127.0.0.1:9001`.
 
 ```bash
@@ -140,7 +161,7 @@ docker compose down --volumes   # destructive reset
 | **M1** — Kafka/Connect + Debezium snapshot + live CDC | Done |
 | **M2** — MinIO + Bronze writer + manifests + FI-BRZ drills | Done |
 | **M3** — Spark/Iceberg Silver current-state + starter Gold | Done |
-| Transaction simulator / SCD2 / inventory movements / DQ suite | Planned (M4) |
+| **M4** — Dedupe, SCD2, inventory movements, DQ suite, simulator | Done |
 | Airflow + AWS Glue/Athena demo | Planned (M5+) |
 
 ---
@@ -165,4 +186,6 @@ docker compose down --volumes   # destructive reset
 - Synthetic data only — never commit `.env` or real credentials.
 - Local Kafka is single-broker (RF=1) for development.
 - Bronze offsets commit only after object + manifest are durable.
+- Processing contract `1.1.0` covers M4 tables/gates; force-replay reprocesses under the new contract when markers are versioned.
+- Connector reset can republish the same logical change at a new Kafka offset (different `event_id`); use documented rebuild/source-position reconciliation — not silent event-id dedupe.
 - Reference / learning stack, not a production commerce platform.

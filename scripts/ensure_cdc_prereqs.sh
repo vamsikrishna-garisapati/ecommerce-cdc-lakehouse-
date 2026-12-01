@@ -46,6 +46,8 @@ psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" 
 DO \$\$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = '${PUB_NAME}') THEN
+        -- inventory REPLICA IDENTITY FULL + quantity_available GENERATED requires
+        -- publish_generated_columns=stored (PostgreSQL 18 logical replication).
         CREATE PUBLICATION ${PUB_NAME}
         FOR TABLE
             public.customers,
@@ -54,7 +56,11 @@ BEGIN
             public.orders,
             public.order_items,
             public.payments,
-            public.inventory;
+            public.inventory
+        WITH (publish_generated_columns = stored);
+    ELSE
+        ALTER PUBLICATION ${PUB_NAME}
+            SET (publish_generated_columns = stored);
     END IF;
 END
 \$\$;
@@ -63,7 +69,7 @@ SQL
 psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" -c \
   "SELECT name, setting FROM pg_settings WHERE name IN ('wal_level','max_replication_slots','max_wal_senders');"
 psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" -c \
-  "SELECT pubname, puballtables FROM pg_publication WHERE pubname = '${PUB_NAME}';"
+  "SELECT pubname, puballtables, pubgencols FROM pg_publication WHERE pubname = '${PUB_NAME}';"
 psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" -c \
   "SELECT schemaname, tablename FROM pg_publication_tables WHERE pubname = '${PUB_NAME}' ORDER BY tablename;"
 EOS
