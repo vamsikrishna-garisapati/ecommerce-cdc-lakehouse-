@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wait for PostgreSQL, Kafka, and Kafka Connect health before connector registration.
+# Wait for PostgreSQL, Kafka, Kafka Connect, and (optionally) MinIO health.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,14 +11,25 @@ require_cmd docker
 
 TIMEOUT_SECONDS="${WAIT_TIMEOUT_SECONDS:-180}"
 SLEEP_SECONDS=5
+WAIT_FOR_MINIO="${WAIT_FOR_MINIO:-0}"
 deadline=$((SECONDS + TIMEOUT_SECONDS))
 
-echo "Waiting up to ${TIMEOUT_SECONDS}s for postgres-source, kafka, kafka-connect..."
+if [[ "${WAIT_FOR_MINIO}" == "1" ]]; then
+  echo "Waiting up to ${TIMEOUT_SECONDS}s for postgres-source, kafka, kafka-connect, minio..."
+else
+  echo "Waiting up to ${TIMEOUT_SECONDS}s for postgres-source, kafka, kafka-connect..."
+fi
+
+minio_url() {
+  local port="${MINIO_API_PORT:-9000}"
+  echo "http://127.0.0.1:${port}/minio/health/live"
+}
 
 while (( SECONDS < deadline )); do
   pg_ok=0
   kafka_ok=0
   connect_ok=0
+  minio_ok=0
 
   if docker compose -f "${REPO_ROOT}/docker-compose.yml" exec -T postgres-source \
       pg_isready -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-ecommerce}" >/dev/null 2>&1; then
@@ -34,10 +45,18 @@ while (( SECONDS < deadline )); do
     connect_ok=1
   fi
 
-  echo "  postgres=${pg_ok} kafka=${kafka_ok} connect=${connect_ok}"
+  if [[ "${WAIT_FOR_MINIO}" == "1" ]]; then
+    if curl -sf "$(minio_url)" >/dev/null 2>&1; then
+      minio_ok=1
+    fi
+    echo "  postgres=${pg_ok} kafka=${kafka_ok} connect=${connect_ok} minio=${minio_ok}"
+  else
+    minio_ok=1
+    echo "  postgres=${pg_ok} kafka=${kafka_ok} connect=${connect_ok}"
+  fi
 
-  if [[ "${pg_ok}" == "1" && "${kafka_ok}" == "1" && "${connect_ok}" == "1" ]]; then
-    echo "All writer-ready CDC services are healthy."
+  if [[ "${pg_ok}" == "1" && "${kafka_ok}" == "1" && "${connect_ok}" == "1" && "${minio_ok}" == "1" ]]; then
+    echo "All required services are healthy."
     # Confirm Connect Java runtime is Temurin/OpenJDK 23 (not 27).
     java_line="$(docker compose -f "${REPO_ROOT}/docker-compose.yml" exec -T kafka-connect \
       java -version 2>&1 | head -n 1 || true)"

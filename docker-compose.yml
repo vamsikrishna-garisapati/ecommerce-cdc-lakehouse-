@@ -10,6 +10,8 @@ volumes:
     name: ecommerce_cdc_postgres_source_data
   kafka_data:
     name: ecommerce_cdc_kafka_data
+  minio_data:
+    name: ecommerce_cdc_minio_data
 
 services:
   postgres-source:
@@ -144,4 +146,58 @@ services:
       kafka:
         condition: service_healthy
       postgres-source:
+        condition: service_healthy
+
+  # Built from pinned MinIO community source tag (upstream no longer publishes CE images).
+  minio:
+    build:
+      context: ./infrastructure/docker/minio
+      dockerfile: Dockerfile
+      args:
+        MINIO_REF: RELEASE.2025-09-07T16-13-09Z
+    image: ecommerce-cdc-minio:RELEASE.2025-09-07T16-13-09Z
+    container_name: ecommerce-cdc-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    networks:
+      - lakehouse
+    mem_limit: 512m
+    cpus: 0.5
+
+  minio-init:
+    image: amazon/aws-cli:2.27.50@sha256:48c3d4212e2f5b0e24bdc6af7708f9412ce65425a79575e0f78b8f8c0dcd70ab
+    container_name: ecommerce-cdc-minio-init
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      AWS_DEFAULT_REGION: ${OBJECT_STORE_REGION:-us-east-1}
+      BRONZE_BUCKET: ${BRONZE_BUCKET:-ecommerce-lakehouse}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        aws --endpoint-url http://minio:9000 s3 mb "s3://$${BRONZE_BUCKET}" || true
+        aws --endpoint-url http://minio:9000 s3 ls "s3://$${BRONZE_BUCKET}"
+    networks:
+      - lakehouse
+    depends_on:
+      minio:
         condition: service_healthy

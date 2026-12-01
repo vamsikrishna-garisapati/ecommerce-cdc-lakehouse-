@@ -1,12 +1,12 @@
 # Real-Time E-commerce CDC Lakehouse
 
-PostgreSQL → Debezium → Kafka → (planned) S3/Iceberg lakehouse on AWS.
+PostgreSQL → Debezium → Kafka → MinIO Bronze → Spark/Iceberg Silver+Gold (local) → (planned) AWS.
 
-CDC from an OLTP e-commerce schema, durable event transport, and a documented path to Bronze/Silver/Gold analytics. **M0 + M1 are runnable today** (seeded Postgres + Kafka/Debezium snapshot and live `c`/`u`/`d`). Bronze writer, Spark/Iceberg, Airflow, and AWS are designed but not implemented yet (M2+).
+CDC from an OLTP e-commerce schema with durable Kafka transport, immutable Bronze landing, and local lakehouse processing. **M0–M3 are runnable today**. Airflow and AWS remain M4+.
 
 | | |
 |---|---|
-| **Status** | M0 + M1 complete · M2+ planned |
+| **Status** | M0–M3 complete · M4+ planned |
 | **Run locally** | Docker Compose · uv · Make |
 | **Delivery model** | At-least-once + deterministic dedupe / idempotent processing (not distributed exactly-once) |
 
@@ -39,8 +39,8 @@ flowchart TD
 |---|---|
 | **Source** | PostgreSQL OLTP (`customers`, `sellers`, `products`, `orders`, `order_items`, `payments`, `inventory`) |
 | **CDC** | Debezium snapshot + ongoing WAL capture → Kafka topics `ecommerce.public.*` |
-| **Bronze** *(planned)* | Immutable Debezium events + manifests in object storage |
-| **Silver / Gold** *(planned)* | Iceberg current-state + SCD2, facts/dims/aggregates |
+| **Bronze** | Immutable Debezium JSONL.gz + manifests in MinIO (`bronze/source=postgres/...`) |
+| **Silver / Gold** | Iceberg `*_current` (MERGE) + starter Gold `fact_orders` / `fact_payments` |
 
 Local stack first; the AWS path is hybrid and cost-bounded (S3 + Glue + Athena — no always-on MSK/MWAA/EMR). Details: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -54,7 +54,8 @@ Local stack first; the AWS path is hybrid and cost-bounded (S3 + Glue + Athena �
 | Source | PostgreSQL 18.7 |
 | CDC / transport | Debezium 3.7.1.Final · Kafka / Connect 4.3.1 |
 | Java | Host tooling 27 · Connect image 23 · Glue 17 |
-| Lakehouse *(planned)* | Spark 4.1.1 · Iceberg 1.11.0 · MinIO / S3 |
+| Object store | MinIO `RELEASE.2025-09-07T16-13-09Z` (built from source; CE images no longer published) |
+| Lakehouse | Spark 4.1.1 · Iceberg 1.11.0 · HadoopCatalog on MinIO |
 | Orchestration / AWS *(planned)* | Airflow 3.4.0 · Glue 6.0 · Athena · Terraform |
 | Quality / CI | pytest · GitHub Actions |
 
@@ -62,65 +63,69 @@ Pins are intentional — no floating `latest` tags. Connect must not run on Java
 
 ---
 
-## Quick start (M0 + M1)
+## Quick start
 
 **Prerequisites:** Docker Compose, [uv](https://docs.astral.sh/uv/), `jq`, `curl`.
 
 ```bash
 uv python pin 3.13
-uv sync
+uv sync --extra dev
 cp .env.example .env
-# Set POSTGRES_PASSWORD, SOURCE_DB_PASSWORD, and CDC_DB_PASSWORD to local-only values.
+# Set POSTGRES_PASSWORD, SOURCE_DB_PASSWORD, CDC_DB_PASSWORD, MINIO_ROOT_PASSWORD.
+# If host 5432 is taken, keep SOURCE_DB_PORT=5433 (default in .env.example).
 ```
 
 ### M0 — Postgres + seed
 
 ```bash
-docker compose up -d postgres-source   # or: make up-postgres
+make up-postgres
 uv run ecommerce-migrate
 uv run ecommerce-seed --profile smoke --seed 42 --truncate
-# optional: uv run ecommerce-seed --profile baseline --seed 42 --truncate
 ```
-
-Seed reports: `reports/seed-report-<profile>-<seed>.json`.
 
 ### M1 — Kafka + Debezium CDC
 
-Seed **before** the first connector start. Do not run the transaction simulator during the snapshot demo.
+Seed **before** the first connector start.
 
 ```bash
 make m1-demo
+# or: make up-m1 && make wait-m1 && make seed-smoke && make cdc-prereqs \
+#        && make register-connector && make verify-snapshot && make verify-cdc-ops
 ```
 
-Or step by step:
+### M2 — Bronze landing (MinIO)
 
 ```bash
-make up-m1                 # postgres + kafka + kafka-connect (Java 23)
-make wait-m1
-make seed-smoke            # or reuse an existing seed
-make cdc-prereqs
-make register-connector
-make verify-snapshot       # op=r on all seven topics
-make verify-cdc-ops        # live insert/update/delete → c/u/d
+make up-m2                 # builds MinIO from pinned source tag (first build is slow)
+make wait-m2
+make bootstrap-minio
+make bronze-fi             # FI-BRZ-003/004 offset-after-manifest drills
+# Land CDC into Bronze (finite run):
+BRONZE_BATCH_MAX_RECORDS=100 BRONZE_BATCH_MAX_AGE_SECONDS=5 BRONZE_MAX_RUNTIME_SECONDS=90 \
+  make bronze-writer
+make verify-bronze
 ```
 
-Without Make:
+Or: `make m2-demo` (starts MinIO stack, runs FI drills, short writer pass, verifies manifests).
+
+### M3 — Lakehouse processing (Spark + Iceberg)
+
+Requires a host JDK (17+; Java 19 works locally) and Bronze manifests already in MinIO.
 
 ```bash
-docker compose up -d --build postgres-source kafka kafka-connect
-bash scripts/wait_for_services.sh
-uv run ecommerce-seed --profile smoke --seed 42 --truncate
-bash scripts/ensure_cdc_prereqs.sh
-bash scripts/register_connector.sh
-bash scripts/verify_snapshot.sh
-bash scripts/verify_cdc_ops.sh
+uv sync --extra dev --extra spark
+make ensure-spark-jars
+make process-bronze          # Bronze manifests → Silver *_current + Gold starters
+make verify-silver
+make process-bronze-replay   # same inputs; MERGE/markers stay idempotent
 ```
 
-Topics: `ecommerce.public.{customers,sellers,products,orders,order_items,payments,inventory}`.  
-Host endpoints: `KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9092`, `DEBEZIUM_CONNECT_URL=http://127.0.0.1:8083`.
+Or: `make m3-demo` (process → verify → force replay → verify).
+
+Host endpoints: Kafka `127.0.0.1:9092`, Connect `127.0.0.1:8083`, MinIO API `127.0.0.1:9000`, console `127.0.0.1:9001`.
 
 ```bash
-make down                  # stop, keep volumes
+make down                       # stop, keep volumes
 docker compose down --volumes   # destructive reset
 ```
 
@@ -133,8 +138,10 @@ docker compose down --volumes   # destructive reset
 | Docs (PRD, architecture, pipelines, tests, recovery) | Done |
 | **M0** — migrations + deterministic Faker seed | Done |
 | **M1** — Kafka/Connect + Debezium snapshot + live CDC | Done |
-| Transaction simulator | Planned |
-| **M2+** — Bronze writer, Spark/Iceberg, Airflow, tests, Terraform/AWS | Planned |
+| **M2** — MinIO + Bronze writer + manifests + FI-BRZ drills | Done |
+| **M3** — Spark/Iceberg Silver current-state + starter Gold | Done |
+| Transaction simulator / SCD2 / inventory movements / DQ suite | Planned (M4) |
+| Airflow + AWS Glue/Athena demo | Planned (M5+) |
 
 ---
 
@@ -157,4 +164,5 @@ docker compose down --volumes   # destructive reset
 
 - Synthetic data only — never commit `.env` or real credentials.
 - Local Kafka is single-broker (RF=1) for development.
+- Bronze offsets commit only after object + manifest are durable.
 - Reference / learning stack, not a production commerce platform.
