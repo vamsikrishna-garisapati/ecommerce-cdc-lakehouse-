@@ -1,0 +1,25 @@
+-- Dedicated least-privilege Debezium replication role.
+-- Do not reuse the PostgreSQL superuser or the application seed role.
+-- Placeholders __CDC_DB_USER__ / __CDC_DB_PASSWORD__ are substituted by scripts.
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '__CDC_DB_USER__') THEN
+        CREATE ROLE __CDC_DB_USER__ LOGIN REPLICATION PASSWORD '__CDC_DB_PASSWORD__';
+    ELSE
+        ALTER ROLE __CDC_DB_USER__ WITH LOGIN REPLICATION PASSWORD '__CDC_DB_PASSWORD__';
+    END IF;
+END
+$$;
+
+GRANT CONNECT ON DATABASE __SOURCE_DB_NAME__ TO __CDC_DB_USER__;
+GRANT USAGE ON SCHEMA public TO __CDC_DB_USER__;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO __CDC_DB_USER__;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO __CDC_DB_USER__;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+    GRANT SELECT ON TABLES TO __CDC_DB_USER__;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+    GRANT SELECT ON SEQUENCES TO __CDC_DB_USER__;
+
+-- Slot creation with pgoutput requires CREATE on the database.
+GRANT CREATE ON DATABASE __SOURCE_DB_NAME__ TO __CDC_DB_USER__;

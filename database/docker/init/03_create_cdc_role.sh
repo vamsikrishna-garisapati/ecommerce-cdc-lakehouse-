@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+
+# Create the dedicated Debezium CDC role on first volume init.
+# Idempotent scripts under scripts/ also apply this for already-initialized volumes.
+
+CDC_USER="${CDC_DB_USER:-ecommerce_cdc}"
+CDC_PASS="${CDC_DB_PASSWORD:?CDC_DB_PASSWORD must be set}"
+DB_NAME="${SOURCE_DB_NAME:-${POSTGRES_DB:-ecommerce}}"
+
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" <<EOSQL
+DO \$\$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${CDC_USER}') THEN
+        CREATE ROLE ${CDC_USER} LOGIN REPLICATION PASSWORD '${CDC_PASS}';
+    ELSE
+        ALTER ROLE ${CDC_USER} WITH LOGIN REPLICATION PASSWORD '${CDC_PASS}';
+    END IF;
+END
+\$\$;
+
+GRANT CONNECT ON DATABASE ${DB_NAME} TO ${CDC_USER};
+GRANT USAGE ON SCHEMA public TO ${CDC_USER};
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${CDC_USER};
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ${CDC_USER};
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${CDC_USER};
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO ${CDC_USER};
+GRANT CREATE ON DATABASE ${DB_NAME} TO ${CDC_USER};
+EOSQL
