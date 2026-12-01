@@ -1089,7 +1089,7 @@ The following are intentionally deferred or constrained for the MVP:
 2. **Product history:** `dim_product` uses Type 1/current-state semantics. Purchase-time product price is retained in `fact_order_items`; full product SCD2 is a possible extension.
 3. **Order lifecycle history:** `fact_orders` is current-state. Raw CDC preserves order updates, but a separate `fact_order_status_events` model is deferred.
 4. **Pre-CDC customer history:** an initial snapshot cannot recover profile changes made before CDC was enabled. The first SCD2 version uses a documented baseline timestamp; only changes observed after capture starts are fully versioned.
-5. **Payment settlement model:** the simulator models payment attempts and refunds at a portfolio-project level; it is not a financial ledger or settlement system.
+5. **Payment settlement model:** the simulator models payment attempts and refunds at a project demonstration level; it is not a financial ledger or settlement system.
 6. **Cross-topic transaction atomicity:** Kafka does not provide a single total order across all table topics. Downstream facts are reconciled after bounded input processing, not by assuming a global topic order.
 7. **Exactly-once:** the end-to-end system uses at-least-once delivery, deterministic event identity, deduplication, idempotent Iceberg writes, and replay. It does not claim a distributed transaction across PostgreSQL, Kafka, object storage, Spark, and Iceberg.
 

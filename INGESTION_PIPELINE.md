@@ -147,7 +147,7 @@ The baseline target follows `PRD.md` and `DATABASE_DESIGN.md`:
 The counts are development targets, not a performance claim. The generator also supports:
 
 - `smoke`: small dataset for fast local tests.
-- `baseline`: default portfolio demonstration profile.
+- `baseline`: default end-to-end demonstration profile.
 - `benchmark`: configurable larger volumes for measured load tests.
 
 Every run records the profile, configured random seed, generator version, start/end timestamps, and actual row counts per table.
@@ -921,7 +921,7 @@ The PRD asks for insert, update, and delete coverage across supported entities. 
 
 ### 18.3 Failure-injection tests
 
-The following are mandatory portfolio tests:
+The following are mandatory demonstration tests:
 
 1. Stop the Bronze writer before it uploads a batch; restart and verify the uncommitted Kafka range is consumed.
 2. Simulate an object-store failure; verify the writer does not commit the affected offsets.
@@ -1074,7 +1074,7 @@ Never run the reset procedure against a shared or production environment.
 | Small-file explosion | Higher object/listing overhead and slower downstream processing | Batch by topic-partition and use configurable record/byte/time thresholds |
 | Source deletes conflict with foreign keys | Test transaction rejected | Use soft deactivation for business lifecycle; controlled deletes only on disposable leaf records |
 | Cloud credentials leak | Unauthorized AWS access | Use short-lived credentials/role; exclude `.env`; scope IAM; scrub logs/screenshots |
-| Cloud resources create unexpected cost | Portfolio project becomes expensive | Use local ingestion by default; run bounded AWS tests; tag and clean up resources |
+| Cloud resources create unexpected cost | Project cloud spend becomes expensive | Use local ingestion by default; run bounded AWS tests; tag and clean up resources |
 
 ## 23. Related documents and ownership boundaries
 

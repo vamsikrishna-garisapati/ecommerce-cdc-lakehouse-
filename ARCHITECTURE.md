@@ -579,7 +579,7 @@ flowchart TB
 | IAM | IAM roles and least-privilege policies | Grants only required S3, Glue, and logging access |
 | Infrastructure provisioning | Terraform | Creates selected S3, Glue, IAM, log, and Athena resources |
 
-For the low-cost portfolio demonstration, PostgreSQL, Debezium, Kafka, and the Bronze writer may remain in the local Docker environment. The writer can be configured to land Bronze data directly in an AWS S3 bucket. Airflow can run locally and invoke the AWS Glue job using a configured AWS identity. This proves the AWS lakehouse integration without requiring a permanently running MSK cluster, DMS replication task, or MWAA environment.
+For the low-cost AWS demonstration, PostgreSQL, Debezium, Kafka, and the Bronze writer may remain in the local Docker environment. The writer can be configured to land Bronze data directly in an AWS S3 bucket. Airflow can run locally and invoke the AWS Glue job using a configured AWS identity. This proves the AWS lakehouse integration without requiring a permanently running MSK cluster, DMS replication task, or MWAA environment.
 
 A later deployment may move ingestion components into AWS, but that is not required for the MVP and should be justified by a separate cost and operational design.
 
@@ -755,7 +755,7 @@ Logs must not contain credentials, access tokens, or real personal/payment data.
 | AWS integration | Glue Catalog, Glue job, and Athena | Cloud job writes an Iceberg table queryable by Athena |
 | Benchmark | Measured workload and freshness | Run the documented seed/change profile and record counts, latency, and environment |
 
-Do not use unmeasured benchmark numbers in the README or resume. Every published result must state the dataset size, workload profile, machine/runtime, and whether execution was local or in AWS.
+Do not use unmeasured benchmark numbers in the README or published results. Every published result must state the dataset size, workload profile, machine/runtime, and whether execution was local or in AWS.
 
 ## 19. Resolved architecture decisions
 
@@ -778,7 +778,7 @@ The following decisions resolve the open items listed in `PRD.md` §20 for the M
 | Customer SCD Type 2 attributes | `name`, `email`, and `city` | Demonstrates attribute history without versioning every operational metadata field |
 | Processing trigger | Configurable five-minute Airflow schedule by default, plus manual trigger | Supports the PRD freshness target while remaining easy to demonstrate |
 | Processing state | Immutable Bronze manifests plus successful markers under a separate `control/` prefix | Avoids mutating raw manifests and keeps MVP state management simple |
-| AWS orchestration | Local Airflow invokes bounded AWS Glue jobs | Avoids a continuously running MWAA environment for a portfolio demonstration |
+| AWS orchestration | Local Airflow invokes bounded AWS Glue jobs | Avoids a continuously running MWAA environment for a bounded AWS demonstration |
 
 ## 20. Operational runbook outline
 
@@ -895,7 +895,7 @@ Pin and test these versions together. Do not use floating `latest` image tags.
 
 ---
 
-## Appendix A — Portfolio demonstration narrative
+## Appendix A — End-to-end demonstration narrative
 
 A reviewer should be able to follow this sequence:
 
@@ -910,4 +910,5 @@ A reviewer should be able to follow this sequence:
 9. Show data quality and reconciliation results.
 10. In AWS mode, show the Glue Catalog table and run an Athena query.
 
-The project should be described as a portfolio-scale implementation. Claims about throughput, latency, reliability, and scale must be backed by recorded test results and the precise environment used.
+Claims about throughput, latency, reliability, and scale must be backed by recorded test results and the precise environment used.
+

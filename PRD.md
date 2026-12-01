@@ -7,16 +7,15 @@
 | Status | Draft for implementation |
 | Version | 1.1 |
 | Last updated | 30 November 2026 |
-| Product type | Portfolio-grade Data Engineering platform |
-| Primary audience | Data Engineering hiring teams and technical interviewers |
-| Target role level | Data Engineer I / Associate Data Engineer / 1–3 years |
+| Product type | Data Engineering platform |
+| Primary audience | Data engineers and platform operators |
 | Primary cloud | Amazon Web Services (AWS) |
 
 ---
 
 ## 1. Executive summary
 
-The Real-Time E-commerce CDC Lakehouse is a portfolio project that demonstrates how to capture changes from an operational PostgreSQL database, transport those changes through a streaming platform, store an immutable raw history in an object store, and transform the data into reliable analytical tables.
+The Real-Time E-commerce CDC Lakehouse demonstrates how to capture changes from an operational PostgreSQL database, transport those changes through a streaming platform, store an immutable raw history in an object store, and transform the data into reliable analytical tables.
 
 The platform will use **PostgreSQL, Debezium, Apache Kafka, Amazon S3, PySpark, Apache Iceberg, AWS Glue Data Catalog, Amazon Athena, and Apache Airflow**. The initial development environment will run locally using Docker Compose and an S3-compatible storage service where practical. AWS resources will be used selectively for cloud integration and demonstrable deployment evidence.
 
@@ -40,7 +39,7 @@ The project will demonstrate a more robust pattern:
 
 ## 3. Product vision
 
-Deliver a reproducible, observable, and fault-tolerant data platform that demonstrates the end-to-end responsibilities of a junior-to-mid-level Data Engineer working with CDC, streaming ingestion, AWS, Spark, and a lakehouse.
+Deliver a reproducible, observable, and fault-tolerant data platform that demonstrates end-to-end Data Engineering responsibilities with CDC, streaming ingestion, AWS, Spark, and a lakehouse.
 
 A reviewer should be able to clone the repository, start the local environment, generate source changes, observe those changes flow through the platform, run the transformations, query the resulting analytical tables, and inspect how the system behaves when a component fails.
 
@@ -77,9 +76,8 @@ The initial release will not:
 
 | User / stakeholder | Need | Expected value |
 |---|---|---|
-| Data Engineer / platform operator | Capture changes, operate pipelines, recover failures, and monitor freshness | Demonstrates operational Data Engineering skills |
-| Analytics Engineer / data analyst | Query trusted, documented, business-ready datasets | Demonstrates modelling and data quality outcomes |
-| Hiring manager / technical interviewer | Verify the candidate's hands-on ability and engineering decisions | Clear evidence of relevant job skills |
+| Data Engineer / platform operator | Capture changes, operate pipelines, recover failures, and monitor freshness | Operational Data Engineering workflows |
+| Analytics Engineer / data analyst | Query trusted, documented, business-ready datasets | Modelling and data quality outcomes |
 | Project maintainer | Run the project locally, test changes, and control cloud costs | Reproducible development and maintenance |
 
 ## 6. Scope and release plan
@@ -168,7 +166,7 @@ It must also include Airflow orchestration, automated quality checks, tests, log
 
 ## 8. Functional requirements
 
-Priority definitions: **P0 = required for MVP; P1 = required for a strong portfolio release; P2 = future enhancement.**
+Priority definitions: **P0 = required for MVP; P1 = required for a complete release; P2 = future enhancement.**
 
 ### 8.1 Source database and data generation
 
@@ -373,7 +371,7 @@ Every table must document its grain, primary/business key, update semantics, and
 | NFR-010 | Privacy | Synthetic data only; logs must not expose credentials or sensitive connection strings. |
 | NFR-011 | Portability | Core development and tests should run locally with Docker; AWS-specific deployment configuration must be isolated. |
 | NFR-012 | Maintainability | Pin tested container and library versions; provide configuration examples and clear module boundaries. |
-| NFR-013 | Cost | Cloud resources must be created on demand, use small development settings, and have a documented cleanup procedure. No continuously running paid cluster is required for the portfolio demonstration. |
+| NFR-013 | Cost | Cloud resources must be created on demand, use small development settings, and have a documented cleanup procedure. No continuously running paid cluster is required for the AWS demonstration. |
 | NFR-014 | Reproducibility | A clean checkout must be installable by following the README without undocumented manual steps. |
 
 ## 11. Delivery semantics and correctness rules
@@ -391,7 +389,7 @@ The platform must be explicit about its guarantees. It will not claim end-to-end
 
 ## 12. Success metrics
 
-These metrics assess whether the project meets its learning and portfolio objectives. They are not claims about production service-level guarantees.
+These metrics assess whether the project meets its engineering and demonstration objectives. They are not claims about production service-level guarantees.
 
 | Metric | Target for the documented test profile | Evidence |
 |---|---:|---|
@@ -497,7 +495,7 @@ The project is accepted only when the following end-to-end scenarios pass.
 - Run PostgreSQL, Kafka, Debezium, Airflow, and local Spark through Docker for the main development loop.
 - Use local S3-compatible storage for rapid development when it does not compromise the test being performed.
 - Use AWS S3, Glue Catalog, Glue jobs, and Athena only for focused integration demonstrations.
-- Avoid permanently running EMR, MSK, NAT gateways, or other expensive infrastructure for this portfolio project.
+- Avoid permanently running EMR, MSK, NAT gateways, or other expensive infrastructure for this project.
 - Tag created resources and include a Terraform destroy / cleanup guide.
 - Record actual AWS charges after cloud experiments; do not publish estimated costs as actual spend.
 
@@ -512,8 +510,8 @@ The project is accepted only when the following end-to-end scenarios pass.
 | Small files reduce query performance | More expensive or slow analytical queries | Buffer Bronze writes and compact Iceberg data files as part of maintenance. |
 | Local emulation differs from AWS managed services | Cloud-only issues appear late | Maintain a small, repeatable AWS integration test for Glue Catalog, Glue execution, and Athena. |
 | AWS costs exceed the project budget | Unwanted spend | Use on-demand resources, budgets/alerts where available, small workloads, and cleanup automation. |
-| Project scope becomes too large | Incomplete portfolio deliverable | Protect MVP scope; treat Databricks, Flink, dashboards, and advanced governance as future extensions. |
-| Synthetic benchmark is mistaken for production proof | Misleading resume claims | Publish workload configuration and measured results, and state the limits of the test environment. |
+| Project scope becomes too large | Incomplete deliverable | Protect MVP scope; treat Databricks, Flink, dashboards, and advanced governance as future extensions. |
+| Synthetic benchmark is mistaken for production proof | Misleading performance claims | Publish workload configuration and measured results, and state the limits of the test environment. |
 
 ## 17. Milestones and delivery sequence
 
@@ -528,11 +526,11 @@ Milestones are ordered by dependency. Dates are intentionally omitted; completio
 | M4 — Data reliability | Deduplication, SCD Type 2, quality checks, reconciliation, failure tests | Required acceptance scenarios pass and limitations are documented. |
 | M5 — Orchestration and operations | Airflow DAGs, logs, metrics, runbook | Workflow can be triggered, monitored, retried, and debugged. |
 | M6 — AWS demonstration | S3, Glue Catalog, Glue processing, Athena, selected Terraform resources | Cloud integration queries pass and resources can be cleaned up. |
-| M7 — Portfolio release | CI, architecture diagrams, benchmark report, screenshots, demo recording | A reviewer can reproduce the happy path and understand design decisions from the repository. |
+| M7 — Documentation and release | CI, architecture diagrams, benchmark report, screenshots, demo recording | A reviewer can reproduce the happy path and understand design decisions from the repository. |
 
 ## 18. Definition of done
 
-The project is ready to be presented to hiring teams when:
+The project is ready for demonstration when:
 
 - [ ] A clean checkout can start the local environment using documented commands.
 - [ ] PostgreSQL contains the documented synthetic source entities.
@@ -624,21 +622,3 @@ The following items were open in earlier PRD drafts and are **resolved in `ARCHI
 | At-least-once delivery | A delivery model where events are not silently dropped under the defined recovery assumptions, but may be delivered more than once. |
 | Data freshness | The delay between a source change and its availability in the target analytical layer. |
 | Reconciliation | Comparing source and target data or aggregates to detect missing or incorrect results. |
-
----
-
-## Appendix A — Portfolio presentation guidance
-
-When presenting this project in a resume, GitHub README, or interview:
-
-- Describe only components that have actually been implemented and tested.
-- Report measured record counts, event throughput, latency, recovery time, and cloud cost with the test environment clearly stated.
-- Include one architecture diagram and one data-flow diagram.
-- Show a source update being captured, persisted, transformed, and queried end to end.
-- Demonstrate at least one failure/replay test; this is stronger evidence than a diagram alone.
-- Explain why the project uses at-least-once delivery with deduplication instead of claiming exactly-once delivery across the entire stack.
-- Be prepared to explain Kafka partitioning, PostgreSQL replication slots, Spark shuffles, Iceberg commits, SCD Type 2, Airflow retries, and data reconciliation.
-
-**Resume positioning:** Real-Time E-commerce CDC Lakehouse | Python, SQL, PostgreSQL, Debezium, Kafka, PySpark, AWS S3, AWS Glue, Apache Iceberg, Athena, Airflow.
-
-Use this technology line only after the listed tools are genuinely part of the working implementation.

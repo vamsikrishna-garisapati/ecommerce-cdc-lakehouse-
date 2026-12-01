@@ -22,7 +22,7 @@ The primary recovery goals are:
 5. Restore service without casually deleting PostgreSQL, Kafka, Debezium, S3, Iceberg, or control-state data.
 6. Produce evidence that the recovered output is correct, not merely that containers are running.
 
-This is a portfolio project runbook. It does **not** claim production-grade high availability, cross-region disaster recovery, fixed RPO/RTO, or exactly-once delivery.
+This is a project engineering runbook. It does **not** claim production-grade high availability, cross-region disaster recovery, fixed RPO/RTO, or exactly-once delivery.
 
 ## 2. Scope
 
@@ -673,7 +673,7 @@ The following state must survive ordinary container restarts/recreation:
 | Kafka Connect internal topics | Yes | Connector configuration/offset/status state depending on deployment setup |
 | MinIO bucket data | Yes | Bronze payloads, manifests, and local Iceberg files |
 | Airflow metadata database | Yes | DAG/task state and run history |
-| Application logs/evidence | Retain as configured | Incident investigation and portfolio proof |
+| Application logs/evidence | Retain as configured | Incident investigation and recovery evidence |
 
 A `docker compose down` operation may preserve named volumes; a volume-removal command does not. The exact effect must be reviewed before execution.
 
@@ -696,7 +696,7 @@ The implementation must define explicit, configurable values for:
 - Processing control/audit metadata retention.
 - Logs and test evidence retention.
 
-Do not choose production retention values by guesswork. For the portfolio environment, set values based on the expected demonstration/replay window and available disk/budget. Record the actual settings in `.env.example`, deployment configuration, and benchmark evidence.
+Do not choose production retention values by guesswork. For this demonstration environment, set values based on the expected demonstration/replay window and available disk/budget. Record the actual settings in `.env.example`, deployment configuration, and benchmark evidence.
 
 ### 10.4 Backup/restore test expectations
 
@@ -830,9 +830,9 @@ aws configure get region
 
 For deployment changes, inspect Terraform plans before apply/destroy. Never publish credentials, account-sensitive screenshots, or unredacted configuration.
 
-## 14. Recovery evidence and portfolio demonstration
+## 14. Recovery evidence and demonstration
 
-A credible portfolio demonstration should show one normal run and at least three deliberate failure/recovery scenarios.
+A credible demonstration should show one normal run and at least three deliberate failure/recovery scenarios.
 
 ### Recommended demonstration scenarios
 
@@ -877,7 +877,7 @@ Do not edit screenshots or logs to imply a test passed when it did not. Label un
 
 ## 15. Post-incident review
 
-After every SEV-1 or SEV-2 incident, and after any portfolio failure-injection test, record:
+After every SEV-1 or SEV-2 incident, and after any failure-injection test, record:
 
 1. What happened and which component failed?
 2. What data interval, source entities, partitions, manifests, or tables were affected?
@@ -904,7 +904,7 @@ Follow-up actions should be specific and testable. Examples include adding a che
 | Glue / Catalog / Athena | AWS processing and query integration | AWS deployment owner |
 | Terraform | Reproducible infrastructure and state | Infrastructure code owner |
 
-For a single-developer portfolio project, these roles may all be performed by the same person. The table clarifies which responsibility is being exercised during an interview or demonstration.
+For a single-developer project, these roles may all be performed by the same person. The table clarifies which responsibility is being exercised during an operational demonstration.
 
 ## 17. Design decisions and limitations
 

@@ -152,7 +152,7 @@ The source generator must support three reproducible profiles.
 | Profile | Intended use | Proposed volume |
 |---|---|---|
 | `smoke` | Fast unit/integration/E2E checks | A few customers, sellers, products, orders, items, payments, and inventory rows |
-| `baseline` | Portfolio demonstration and reconciliation | PRD baseline: 10,000 customers, 500 sellers, 2,000 products, 25,000 orders, 50,000+ order items, 30,000+ payments, 2,000 inventory rows |
+| `baseline` | End-to-end demonstration and reconciliation | PRD baseline: 10,000 customers, 500 sellers, 2,000 products, 25,000 orders, 50,000+ order items, 30,000+ payments, 2,000 inventory rows |
 | `benchmark` | Configurable scale and performance experiments | Explicit row counts and operation rate supplied as parameters; do not imply a fixed production scale |
 
 The actual generated counts for dependent tables such as order items and payments must be captured in the seed report and used as the expected test baseline. Do not assume a minimum row count is an exact count where the generator intentionally varies relationships.
@@ -620,7 +620,7 @@ Performance results must include hardware/runtime configuration and must not be 
 | Profile | Workload | Purpose |
 |---|---|---|
 | Smoke | Small deterministic seed and a handful of CDC operations | Functional health and fast feedback |
-| Baseline | PRD baseline dataset (approximately 119,500+ source rows) | Portfolio demonstration and end-to-end timing |
+| Baseline | PRD baseline dataset (approximately 119,500+ source rows) | End-to-end demonstration and timing |
 | Benchmark | User-configured row counts and change rate | Scaling behavior and bottleneck discovery |
 
 Do not commit to a production SLA before measuring. The PRD's processing-latency value, if configured, is a local demonstration target and must be labeled accordingly.
@@ -892,7 +892,7 @@ A feature is considered tested only when:
 - New tests run in the appropriate CI gate.
 - Parent documentation is updated when a test reveals a changed contract or design decision.
 
-The project is ready for a portfolio demonstration when the local end-to-end flow, required resilience tests, quality/reconciliation checks, and a bounded AWS acceptance run all pass, with evidence recorded.
+The project is ready for demonstration when the local end-to-end flow, required resilience tests, quality/reconciliation checks, and a bounded AWS acceptance run all pass, with evidence recorded.
 
 ## 21. Known limitations and test interpretation
 
@@ -945,7 +945,7 @@ Detailed component behavior remains in its owning technical document. This file 
 - [ ] Security and secret-scanning checks pass.
 - [ ] Test evidence is retained and linked from the release notes.
 
-### Before publishing portfolio evidence
+### Before publishing demonstration evidence
 
 - [ ] Use synthetic data only.
 - [ ] Show a traceable example from PostgreSQL transaction to Athena query result.

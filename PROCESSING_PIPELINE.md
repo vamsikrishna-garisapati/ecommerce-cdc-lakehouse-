@@ -713,7 +713,7 @@ For each processing run:
 7. Remove a group only when its recomputed result has no contributing rows, using a controlled Iceberg `MERGE`/delete operation supported by the pinned runtime.
 8. Validate aggregates against source fact inputs.
 
-For small local seed profiles, a full rebuild of Gold is an acceptable debugging path. The incremental path must still be implemented and tested for the portfolio project.
+For small local seed profiles, a full rebuild of Gold is an acceptable debugging path. The incremental path must still be implemented and tested for this project.
 
 ## 13. Iceberg table design and write strategy
 
@@ -756,7 +756,7 @@ Do not partition by customer ID, product ID, order ID, or another high-cardinali
 
 - Avoid a small data file per Kafka record or manifest.
 - Coalesce/repartition by table and partition strategy before writes where it reduces tiny files without causing skew.
-- Start with a configurable target file size (for example, 128–256 MiB for larger cloud tables) and tune from actual data volume; local portfolio workloads will often produce smaller files.
+- Start with a configurable target file size (for example, 128–256 MiB for larger cloud tables) and tune from actual data volume; local demonstration workloads will often produce smaller files.
 - Use periodic Iceberg compaction/`rewrite_data_files` for tables with many small files.
 - Expire snapshots only after the replay/rollback retention window and backup policy are defined.
 - Remove orphan files only using Iceberg-aware procedures after an explicit safety interval.
@@ -984,7 +984,7 @@ Every structured log record should include, where applicable:
 - `processing_version`
 - `quality_rule_id` or `failure_reason`
 
-Do not log secrets, full customer addresses, payment credentials, or unnecessary personal data. Use masked/synthetic data for the portfolio environment.
+Do not log secrets, full customer addresses, payment credentials, or unnecessary personal data. Use masked/synthetic data for the demonstration environment.
 
 ### 18.3 Alert conditions
 

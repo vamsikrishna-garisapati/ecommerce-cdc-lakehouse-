@@ -91,7 +91,7 @@ flowchart TB
   SP -->|Iceberg warehouse| M
 ```
 
-The source PostgreSQL database and Airflow metadata database must be logically isolated. They may be separate containers, which is preferred for the portfolio implementation, or separate databases on a shared PostgreSQL server if local resource constraints require it. If they share a server, the Debezium publication must include only the e-commerce source tables.
+The source PostgreSQL database and Airflow metadata database must be logically isolated. They may be separate containers, which is preferred for this implementation, or separate databases on a shared PostgreSQL server if local resource constraints require it. If they share a server, the Debezium publication must include only the e-commerce source tables.
 
 ### 4.2 AWS hybrid demonstration topology
 
@@ -116,7 +116,7 @@ flowchart LR
   end
 ```
 
-In the MVP, the developer machine is the bridge between local ingestion and AWS storage. This is acceptable for a portfolio demonstration but is not a highly available production topology. A fully hosted ingestion path would require a separately designed network, compute, secrets, monitoring, and cost model.
+In the MVP, the developer machine is the bridge between local ingestion and AWS storage. This is acceptable for a bounded AWS demonstration but is not a highly available production topology. A fully hosted ingestion path would require a separately designed network, compute, secrets, monitoring, and cost model.
 
 ## 5. Repository deployment layout
 
@@ -463,11 +463,11 @@ The region example in `.env.example` is a placeholder, not a requirement. Confir
 | Athena workgroup | Isolate query configuration and results | Terraform |
 | AWS budget/alerts (where account permissions allow) | Alert on unexpected cloud spend | Account setup / Terraform |
 
-Avoid creating a dedicated KMS key, VPC, NAT Gateway, managed Kafka service, or workflow service unless an implementation requirement justifies the additional cost and administration. Use the account's approved default encryption configuration when that is sufficient for this non-sensitive synthetic portfolio dataset.
+Avoid creating a dedicated KMS key, VPC, NAT Gateway, managed Kafka service, or workflow service unless an implementation requirement justifies the additional cost and administration. Use the account's approved default encryption configuration when that is sufficient for this non-sensitive synthetic dataset.
 
 ### 10.3 S3 bucket and prefix layout
 
-A single private bucket with clear prefixes is sufficient for a small portfolio environment, subject to account policy. Separate buckets may be used if isolation or lifecycle requirements justify them.
+A single private bucket with clear prefixes is sufficient for a small demonstration environment, subject to account policy. Separate buckets may be used if isolation or lifecycle requirements justify them.
 
 ```text
 s3://<project-bucket>/
@@ -564,7 +564,7 @@ The exact module split may be smaller for the MVP. Keep reusable modules only wh
 
 ### 11.2 Terraform state safety
 
-- For an individual portfolio deployment, a local state file can be used initially if it is kept out of Git and backed up securely.
+- For an individual developer deployment, a local state file can be used initially if it is kept out of Git and backed up securely.
 - For shared or team deployment, use an approved remote state backend with encryption, access control, and state locking appropriate to the selected Terraform/backend versions.
 - Never commit `.tfstate`, plan files containing sensitive values, or real `terraform.tfvars` files.
 - Pin Terraform and provider versions and commit the dependency lock file.
@@ -669,7 +669,7 @@ Run a bounded local integration test for the critical path:
 
 ### 13.3 AWS deployment workflow
 
-AWS deployment should be manual or protected by an explicit approval for the portfolio MVP. CI should not create paid AWS resources on every pull request.
+AWS deployment should be manual or protected by an explicit approval for the MVP. CI should not create paid AWS resources on every pull request.
 
 A release may:
 
@@ -776,7 +776,7 @@ A normal container recreation must not silently reset source data, Kafka offsets
 - Terraform state must be backed up and access-controlled.
 - S3 lifecycle and object deletion policies must preserve the required replay window.
 
-For this portfolio MVP, cross-region disaster recovery and production-grade RPO/RTO guarantees are out of scope. Document the actual recovery procedure tested for the project rather than claiming enterprise disaster recovery.
+For this MVP, cross-region disaster recovery and production-grade RPO/RTO guarantees are out of scope. Document the actual recovery procedure tested for the project rather than claiming enterprise disaster recovery.
 
 ### 16.3 Recovery sequence
 
@@ -968,7 +968,7 @@ Deployment files must implement the service boundaries in `ARCHITECTURE.md` and 
 
 - [ ] Stop transaction generation and continuous writers.
 - [ ] Ensure no Glue/Airflow processing job is in progress.
-- [ ] Preserve required logs and portfolio evidence.
+- [ ] Preserve required logs and demonstration evidence.
 - [ ] Decide whether Bronze and Iceberg data should be retained.
 - [ ] Stop local containers and preserve or remove volumes intentionally.
 - [ ] Review AWS resources and charges after cloud testing.
