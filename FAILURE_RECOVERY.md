@@ -498,6 +498,21 @@ Do not update validity timestamps by guessing. If source event order or time is 
 7. If a before-image was not captured and cannot be recovered, quarantine the movement. Do not substitute zero or invent a delta.
 8. Re-run inventory quality checks and downstream aggregates.
 
+## 7.12a Trigger / monitor / retry (M5 quick reference)
+
+Full operator steps live in [`orchestration/OPS_RUNBOOK.md`](orchestration/OPS_RUNBOOK.md).
+
+```bash
+make airflow-up
+make airflow-list
+make airflow-trigger DAG_ID=ecommerce_lakehouse
+make pipeline-health
+```
+
+- Monitor: Airflow UI `http://127.0.0.1:8080`, task logs, `monitoring/metrics/last_run.json`.
+- Retry: clear failed task in UI (idempotent Spark MERGE); do not run concurrent writers (`max_active_runs=1`).
+- Debug: `make airflow-logs`; host Spark still via `make process-bronze` when Airflow runs in Docker.
+
 ## 7.13 Airflow scheduler, worker, or metadata database failure
 
 **Symptoms**

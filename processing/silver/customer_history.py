@@ -93,6 +93,54 @@ def _ensure_increasing(
     return adjusted, True
 
 
+def _version_as_of(
+    versions: list[CustomerVersion],
+    at: datetime,
+) -> CustomerVersion | None:
+    """Return the SCD2 version whose half-open interval covers `at`.
+
+    Non-tracked updates never create a history row, so force-replay must
+    compare those events against the version that was open at event time —
+    not against a later `is_current` row — or they look like new changes.
+    """
+    covering = [
+        v
+        for v in versions
+        if v.valid_from <= at and (v.valid_to is None or at < v.valid_to)
+    ]
+    if covering:
+        return max(covering, key=lambda v: (v.is_current, v.valid_from))
+    prior = [v for v in versions if v.valid_from <= at]
+    if prior:
+        return max(prior, key=lambda v: v.valid_from)
+    return None
+
+
+def _tracked_changed(attrs: dict[str, Any], baseline: CustomerVersion) -> bool:
+    return not all(
+        _null_safe_eq(attrs[a], getattr(baseline, a)) for a in TRACKED_ATTRIBUTES
+    )
+
+
+def _comparison_baseline(
+    *,
+    current: CustomerVersion,
+    timeline: list[CustomerVersion],
+    event_ts: datetime,
+) -> CustomerVersion:
+    """Pick the version to use for tracked-attribute change detection.
+
+    Normal incremental events compare against `current`. When the event
+    timestamp is at or before `current.valid_from` (typical on force-replay
+    of an older non-version-creating event), compare against the version that
+    covered that timestamp so replay stays row-count idempotent.
+    """
+    if event_ts > current.valid_from:
+        return current
+    as_of = _version_as_of(timeline, event_ts)
+    return as_of if as_of is not None else current
+
+
 def plan_customer_scd2(
     events: list[CanonicalEvent],
     *,
@@ -121,6 +169,7 @@ def plan_customer_scd2(
 
     for customer_id, cust_events in sorted(events_by_customer.items()):
         known = list(by_customer.get(customer_id, []))
+        timeline = list(known)
         known_event_ids = {v.source_event_id for v in known}
         current = next((v for v in known if v.is_current), None)
         # Prefer the chronologically latest current if data is dirty; take first.
@@ -142,13 +191,20 @@ def plan_customer_scd2(
                 event_ts = _event_timestamp(event) or processed
                 adjusted = False
                 if current is not None:
+                    if current.is_current and current.is_deleted:
+                        # Already deleted — idempotent no-op under replay.
+                        plan.skipped_no_tracked_change += 1
+                        known_event_ids.add(event.event_id)
+                        continue
                     event_ts, adjusted = _ensure_increasing(event_ts, current.valid_from)
                     if current.is_current and not current.is_deleted:
                         plan.record_close(current.customer_version_key, event_ts)
-                    elif current.is_current and current.is_deleted:
-                        # Already deleted — still record no-op style skip.
-                        plan.skipped_no_tracked_change += 1
-                        continue
+                        for ver in timeline:
+                            if ver.customer_version_key == current.customer_version_key:
+                                ver.is_current = False
+                                ver.valid_to = event_ts
+                                break
+
                 def _attr(name: str) -> Any:
                     if attrs.get(name) is not None:
                         return attrs[name]
@@ -182,6 +238,7 @@ def plan_customer_scd2(
                         }
                     )
                 plan.inserts.append(new_ver)
+                timeline.append(new_ver)
                 known_event_ids.add(event.event_id)
                 current = new_ver
                 continue
@@ -216,6 +273,7 @@ def plan_customer_scd2(
                     processed_at=processed,
                 )
                 plan.inserts.append(new_ver)
+                timeline.append(new_ver)
                 known_event_ids.add(event.event_id)
                 current = new_ver
                 continue
@@ -224,6 +282,11 @@ def plan_customer_scd2(
                 # Resurrect via create/update after delete.
                 event_ts, adjusted = _ensure_increasing(event_ts, current.valid_from)
                 plan.record_close(current.customer_version_key, event_ts)
+                for ver in timeline:
+                    if ver.customer_version_key == current.customer_version_key:
+                        ver.is_current = False
+                        ver.valid_to = event_ts
+                        break
                 key = customer_version_key(customer_id, event.event_id)
                 new_ver = CustomerVersion(
                     customer_version_key=key,
@@ -250,19 +313,26 @@ def plan_customer_scd2(
                         }
                     )
                 plan.inserts.append(new_ver)
+                timeline.append(new_ver)
                 known_event_ids.add(event.event_id)
                 current = new_ver
                 continue
 
-            tracked_changed = not all(
-                _null_safe_eq(attrs[a], getattr(current, a)) for a in TRACKED_ATTRIBUTES
+            baseline = _comparison_baseline(
+                current=current, timeline=timeline, event_ts=event_ts
             )
-            if not tracked_changed:
+            if not _tracked_changed(attrs, baseline):
                 plan.skipped_no_tracked_change += 1
+                known_event_ids.add(event.event_id)
                 continue
 
             event_ts, adjusted = _ensure_increasing(event_ts, current.valid_from)
             plan.record_close(current.customer_version_key, event_ts)
+            for ver in timeline:
+                if ver.customer_version_key == current.customer_version_key:
+                    ver.is_current = False
+                    ver.valid_to = event_ts
+                    break
             key = customer_version_key(customer_id, event.event_id)
             new_ver = CustomerVersion(
                 customer_version_key=key,
@@ -289,6 +359,7 @@ def plan_customer_scd2(
                     }
                 )
             plan.inserts.append(new_ver)
+            timeline.append(new_ver)
             known_event_ids.add(event.event_id)
             current = new_ver
 
@@ -325,6 +396,24 @@ def ensure_customer_history_table(spark: SparkSession, catalog: str) -> str:
     return table
 
 
+def _utc_from_spark_timestamp(value: Any) -> datetime | None:
+    """Convert a Spark/Iceberg timestamp cell to timezone-aware UTC.
+
+    PySpark often returns TIMESTAMP as a naive datetime in the JVM default
+    zone. Prefer epoch micros from SQL so SCD2 as-of replay does not depend on
+    the host timezone (e.g. Asia/Kolkata shifting UTC wall clocks by +05:30).
+    """
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(float(value) / 1_000_000.0, tz=UTC)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+    return parse_timestamp_utc(value)
+
+
 def load_existing_customer_versions(
     spark: SparkSession,
     catalog: str,
@@ -334,17 +423,30 @@ def load_existing_customer_versions(
         return []
     table = fq_table(catalog, "silver", CUSTOMER_HISTORY_TABLE)
     ids = ",".join(str(int(i)) for i in sorted(set(customer_ids)))
+    # unix_micros is timezone-stable across JVM defaults; avoid collect()
+    # shifting TIMESTAMP into local wall-clock naive datetimes.
     rows = spark.sql(
         f"""
         SELECT customer_version_key, customer_id, name, email, city,
-               valid_from, valid_to, is_current, is_deleted,
-               source_event_id, source_lsn, source_timestamp, processed_at
+               unix_micros(valid_from) AS valid_from_us,
+               unix_micros(valid_to) AS valid_to_us,
+               is_current, is_deleted,
+               source_event_id, source_lsn,
+               unix_micros(source_timestamp) AS source_timestamp_us,
+               unix_micros(processed_at) AS processed_at_us
         FROM {table}
         WHERE customer_id IN ({ids})
         """
     ).collect()
     out: list[CustomerVersion] = []
     for row in rows:
+        valid_from = _utc_from_spark_timestamp(row["valid_from_us"])
+        processed_at = _utc_from_spark_timestamp(row["processed_at_us"])
+        if valid_from is None or processed_at is None:
+            raise ValueError(
+                "customer_history row missing valid_from/processed_at: "
+                f"customer_id={row['customer_id']} key={row['customer_version_key']}"
+            )
         out.append(
             CustomerVersion(
                 customer_version_key=row["customer_version_key"],
@@ -352,34 +454,14 @@ def load_existing_customer_versions(
                 name=row["name"],
                 email=row["email"],
                 city=row["city"],
-                valid_from=row["valid_from"].replace(tzinfo=UTC)
-                if row["valid_from"].tzinfo is None
-                else row["valid_from"].astimezone(UTC),
-                valid_to=(
-                    None
-                    if row["valid_to"] is None
-                    else (
-                        row["valid_to"].replace(tzinfo=UTC)
-                        if row["valid_to"].tzinfo is None
-                        else row["valid_to"].astimezone(UTC)
-                    )
-                ),
+                valid_from=valid_from,
+                valid_to=_utc_from_spark_timestamp(row["valid_to_us"]),
                 is_current=bool(row["is_current"]),
                 is_deleted=bool(row["is_deleted"]),
                 source_event_id=row["source_event_id"],
                 source_lsn=row["source_lsn"],
-                source_timestamp=(
-                    None
-                    if row["source_timestamp"] is None
-                    else (
-                        row["source_timestamp"].replace(tzinfo=UTC)
-                        if row["source_timestamp"].tzinfo is None
-                        else row["source_timestamp"].astimezone(UTC)
-                    )
-                ),
-                processed_at=row["processed_at"].replace(tzinfo=UTC)
-                if row["processed_at"].tzinfo is None
-                else row["processed_at"].astimezone(UTC),
+                source_timestamp=_utc_from_spark_timestamp(row["source_timestamp_us"]),
+                processed_at=processed_at,
             )
         )
     return out

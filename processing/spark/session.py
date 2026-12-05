@@ -54,6 +54,15 @@ def build_spark_session(cfg: ProcessingConfig):
     os.environ.setdefault("AWS_SECRET_ACCESS_KEY", cfg.object_store_secret_key)
     os.environ.setdefault("AWS_REGION", cfg.object_store_region)
     os.environ.setdefault("AWS_EC2_METADATA_DISABLED", "true")
+    # PySpark collect() materializes TIMESTAMP as naive datetimes in the JVM
+    # default zone. Force UTC so SCD2 as-of comparisons match Bronze event times.
+    os.environ["TZ"] = "UTC"
+    try:
+        import time as _time
+
+        _time.tzset()
+    except (AttributeError, OSError):
+        pass
 
     jars = resolve_jars(cfg.jar_dir)
     warehouse = _warehouse_for_hadoop(cfg.iceberg_warehouse)
@@ -61,6 +70,7 @@ def build_spark_session(cfg: ProcessingConfig):
     endpoint = cfg.object_store_endpoint or "http://127.0.0.1:9000"
     endpoint_host = _endpoint_host(endpoint)
     ssl_enabled = endpoint.startswith("https://")
+    java_tz = "-Duser.timezone=UTC"
 
     builder = (
         SparkSession.builder.appName(cfg.app_name)
@@ -68,6 +78,8 @@ def build_spark_session(cfg: ProcessingConfig):
         .config("spark.driver.memory", cfg.spark_driver_memory)
         .config("spark.sql.shuffle.partitions", str(cfg.spark_shuffle_partitions))
         .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.driver.extraJavaOptions", java_tz)
+        .config("spark.executor.extraJavaOptions", java_tz)
         .config("spark.jars", ",".join(jars))
         .config(
             "spark.sql.extensions",

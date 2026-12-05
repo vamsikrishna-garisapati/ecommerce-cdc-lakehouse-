@@ -1,0 +1,164 @@
+# Slim Airflow 3.4.0 LocalExecutor overlay for M5 orchestration.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.airflow.yml up -d ...
+# Attaches to the existing ecommerce_cdc_lakehouse network when the main stack is up.
+#
+# Official image pin: apache/airflow:3.4.0 (ARCHITECTURE.md §22.1).
+# LocalExecutor — no Redis/Celery. Metadata DB is isolated from postgres-source.
+
+x-airflow-common: &airflow-common
+  image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:3.4.0}
+  env_file:
+    - .env
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-airflow}@postgres-airflow:5432/${AIRFLOW_DB_NAME:-airflow}
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY:-dGVzdC1mZXJuZXQta2V5LWZvci1sb2NhbC1kZXZlbG9wbWVudA==}
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET:-local-dev-jwt-secret-change-me-to-at-least-sixty-four-bytes-long!!}
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    AIRFLOW__API__PORT: "8080"
+    AIRFLOW_CONFIG: /opt/airflow/config/airflow.cfg
+    # Repo mounted for BashOperator stage scripts + Make/CLI bridge.
+    ECOMMERCE_REPO: /opt/ecommerce
+    ORCHESTRATION_MODE: ${ORCHESTRATION_MODE:-docker}
+    # Host-published endpoints as seen from Airflow containers (Docker Desktop).
+    SOURCE_DB_HOST: host.docker.internal
+    SOURCE_DB_PORT: ${SOURCE_DB_PORT:-5433}
+    KAFKA_BOOTSTRAP_SERVERS: host.docker.internal:${KAFKA_HOST_PORT:-9092}
+    DEBEZIUM_CONNECT_URL: http://host.docker.internal:${CONNECT_HOST_PORT:-8083}
+    OBJECT_STORE_ENDPOINT: http://host.docker.internal:${MINIO_API_PORT:-9000}
+    _PIP_ADDITIONAL_REQUIREMENTS: ${_PIP_ADDITIONAL_REQUIREMENTS:-}
+  volumes:
+    - ./orchestration/airflow/dags:/opt/airflow/dags
+    - ./orchestration/airflow/logs:/opt/airflow/logs
+    - ./orchestration/airflow/config:/opt/airflow/config
+    - ./orchestration/airflow/plugins:/opt/airflow/plugins
+    - ./:/opt/ecommerce:ro
+    - ./monitoring/metrics:/opt/ecommerce/monitoring/metrics
+  user: "${AIRFLOW_UID:-50000}:0"
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  networks:
+    - lakehouse
+  depends_on:
+    postgres-airflow:
+      condition: service_healthy
+
+services:
+  postgres-airflow:
+    image: postgres:16.10
+    container_name: ecommerce-cdc-postgres-airflow
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${AIRFLOW_DB_USER:-airflow}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
+      POSTGRES_DB: ${AIRFLOW_DB_NAME:-airflow}
+    volumes:
+      - postgres_airflow_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${AIRFLOW_DB_PORT:-5434}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - lakehouse
+    mem_limit: 512m
+    cpus: 0.5
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: ecommerce-cdc-airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        set -euo pipefail
+        mkdir -p /opt/airflow/{logs,dags,plugins,config}
+        if [[ -z "${AIRFLOW_UID:-}" ]]; then
+          export AIRFLOW_UID=$$(id -u)
+          echo "WARNING: AIRFLOW_UID unset; using $${AIRFLOW_UID}"
+        fi
+        chown -R "$${AIRFLOW_UID}:0" /opt/airflow/{logs,dags,plugins,config} || true
+        /entrypoint airflow version
+        /entrypoint airflow config list >/dev/null
+        echo "Airflow init complete."
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-airflow}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-airflow}
+      _PIP_ADDITIONAL_REQUIREMENTS: ""
+    user: "0:0"
+    restart: "no"
+
+  airflow-apiserver:
+    <<: *airflow-common
+    container_name: ecommerce-cdc-airflow-apiserver
+    command: api-server
+    ports:
+      - "127.0.0.1:${AIRFLOW_UI_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 40s
+    restart: unless-stopped
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    mem_limit: 1g
+    cpus: 1.0
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: ecommerce-cdc-airflow-scheduler
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-apiserver:
+        condition: service_healthy
+    mem_limit: 1g
+    cpus: 1.0
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: ecommerce-cdc-airflow-dag-processor
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    mem_limit: 512m
+    cpus: 0.5
+
+volumes:
+  postgres_airflow_data:
+    name: ecommerce_cdc_postgres_airflow_data

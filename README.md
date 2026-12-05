@@ -2,11 +2,11 @@
 
 PostgreSQL → Debezium → Kafka → MinIO Bronze → Spark/Iceberg Silver+Gold (local) → (planned) AWS.
 
-CDC from an OLTP e-commerce schema with durable Kafka transport, immutable Bronze landing, and local lakehouse processing. **M0–M4 are runnable today**. Airflow and AWS remain M5+.
+CDC from an OLTP e-commerce schema with durable Kafka transport, immutable Bronze landing, and local lakehouse processing. **M0–M5 are runnable today**. AWS Glue/Athena remain M6+.
 
 | | |
 |---|---|
-| **Status** | M0–M4 complete · M5+ planned |
+| **Status** | M0–M5 complete · M6+ planned |
 | **Run locally** | Docker Compose · uv · Make |
 | **Delivery model** | At-least-once + deterministic dedupe / idempotent processing (not distributed exactly-once) |
 
@@ -56,7 +56,8 @@ Local stack first; the AWS path is hybrid and cost-bounded (S3 + Glue + Athena �
 | Java | Host tooling 27 · Connect image 23 · Glue 17 |
 | Object store | MinIO `RELEASE.2025-09-07T16-13-09Z` (built from source; CE images no longer published) |
 | Lakehouse | Spark 4.1.1 · Iceberg 1.11.0 · HadoopCatalog on MinIO |
-| Orchestration / AWS *(planned)* | Airflow 3.4.0 · Glue 6.0 · Athena · Terraform |
+| Orchestration | Airflow 3.4.0 (LocalExecutor Compose overlay) |
+| AWS *(planned M6)* | Glue 6.0 · Athena · Terraform |
 | Quality / CI | pytest · GitHub Actions |
 
 Pins are intentional — no floating `latest` tags. Connect must not run on Java 27.
@@ -143,11 +144,27 @@ make verify-m4
 
 Or: `make m4-demo` (unit tests → process → verify-m4 → force replay → verify-m4).
 
-Host endpoints: Kafka `127.0.0.1:9092`, Connect `127.0.0.1:8083`, MinIO API `127.0.0.1:9000`, console `127.0.0.1:9001`.
+### M5 — Orchestration & ops (Airflow)
+
+Slim Airflow 3.4.0 LocalExecutor overlay (`docker-compose.airflow.yml`) with DAGs that call existing Make/CLI stages. Metadata DB is isolated from the CDC source.
 
 ```bash
+make test-m5                 # DAG parse/import unit tests
+make airflow-up              # postgres-airflow + api-server + scheduler + dag-processor
+make airflow-list
+make airflow-trigger         # ecommerce_lakehouse (paused→unpaused + trigger)
+make pipeline-health
+# Or: make m5-demo
+```
+
+UI: http://127.0.0.1:8080 (default `airflow` / `airflow`). Ops guide: [`orchestration/OPS_RUNBOOK.md`](orchestration/OPS_RUNBOOK.md). Spark/Bronze CLIs still run on the host (same as M2–M4); see the runbook for the host bridge.
+
+Host endpoints: Kafka `127.0.0.1:9092`, Connect `127.0.0.1:8083`, MinIO API `127.0.0.1:9000`, console `127.0.0.1:9001`, Airflow `127.0.0.1:8080`.
+
+```bash
+make airflow-down               # stop Airflow overlay only
 make down                       # stop, keep volumes
-docker compose down --volumes   # destructive reset
+docker compose down --volumes   # destructive reset (includes Airflow metadata volume)
 ```
 
 ---
@@ -162,7 +179,8 @@ docker compose down --volumes   # destructive reset
 | **M2** — MinIO + Bronze writer + manifests + FI-BRZ drills | Done |
 | **M3** — Spark/Iceberg Silver current-state + starter Gold | Done |
 | **M4** — Dedupe, SCD2, inventory movements, DQ suite, simulator | Done |
-| Airflow + AWS Glue/Athena demo | Planned (M5+) |
+| **M5** — Airflow DAGs, health/metrics hooks, ops runbook | Done |
+| AWS Glue/Athena demo | Planned (M6) |
 
 ---
 
@@ -178,6 +196,8 @@ docker compose down --volumes   # destructive reset
 | [`DEPLOYMENT.md`](DEPLOYMENT.md) | Compose, AWS hybrid, Terraform, cost controls |
 | [`TESTING_STRATEGY.md`](TESTING_STRATEGY.md) | Test levels, invariants, failure injection |
 | [`FAILURE_RECOVERY.md`](FAILURE_RECOVERY.md) | Recovery procedures and evidence |
+| [`orchestration/OPS_RUNBOOK.md`](orchestration/OPS_RUNBOOK.md) | Trigger / monitor / retry / debug Airflow |
+| [`monitoring/README.md`](monitoring/README.md) | Health probes and metrics stubs |
 
 ---
 

@@ -13,11 +13,16 @@ endif
 export JAVA_HOME
 export AWS_EC2_METADATA_DISABLED ?= true
 
+COMPOSE_AIRFLOW := docker compose -f "$(REPO_ROOT)/docker-compose.yml" -f "$(REPO_ROOT)/docker-compose.airflow.yml"
+DAG_ID ?= ecommerce_lakehouse
+
 .PHONY: help sync up-postgres up-m1 up-m2 down wait-m1 wait-m2 cdc-prereqs register-connector \
 	verify-snapshot verify-cdc-ops verify-bronze verify-silver verify-m4 seed-smoke \
-	m1-demo m2-demo m3-demo m4-demo \
+	m1-demo m2-demo m3-demo m4-demo m5-demo \
 	bronze-writer bronze-fi bootstrap-minio ensure-spark-jars process-bronze process-bronze-replay \
-	simulate simulate-smoke test-m4 \
+	simulate simulate-smoke test-m4 test-m5 \
+	airflow-up airflow-down airflow-ps airflow-logs airflow-init \
+	airflow-list airflow-trigger airflow-unpause pipeline-health \
 	logs-m1 logs-m2 java-connect
 
 help:
@@ -30,6 +35,8 @@ help:
 	@echo "     make process-bronze-replay | make m3-demo"
 	@echo "M4:  make simulate | make process-bronze | make verify-m4 | make m4-demo"
 	@echo "     make test-m4"
+	@echo "M5:  make airflow-up | make airflow-list | make airflow-trigger | make m5-demo"
+	@echo "     make test-m5 | make pipeline-health | make airflow-down"
 	@echo "Ops: make logs-m1 | make logs-m2 | make java-connect | make down"
 
 sync:
@@ -164,3 +171,53 @@ m4-demo: sync ensure-spark-jars test-m4
 	$(MAKE) process-bronze-replay
 	$(MAKE) verify-m4
 	@echo "M4 demo complete."
+
+# --- M5 Airflow orchestration -------------------------------------------------
+
+airflow-init:
+	$(COMPOSE_AIRFLOW) up airflow-init
+
+airflow-up: airflow-init
+	$(COMPOSE_AIRFLOW) up -d postgres-airflow airflow-apiserver airflow-scheduler airflow-dag-processor
+	@echo "Airflow UI: http://127.0.0.1:$${AIRFLOW_UI_PORT:-8080} (user/pass from .env, default airflow/airflow)"
+	$(COMPOSE_AIRFLOW) ps postgres-airflow airflow-apiserver airflow-scheduler airflow-dag-processor
+
+airflow-down:
+	$(COMPOSE_AIRFLOW) stop airflow-apiserver airflow-scheduler airflow-dag-processor airflow-init postgres-airflow || true
+	$(COMPOSE_AIRFLOW) rm -f airflow-apiserver airflow-scheduler airflow-dag-processor airflow-init postgres-airflow || true
+
+airflow-ps:
+	$(COMPOSE_AIRFLOW) ps postgres-airflow airflow-apiserver airflow-scheduler airflow-dag-processor
+
+airflow-logs:
+	$(COMPOSE_AIRFLOW) logs --tail=120 airflow-apiserver airflow-scheduler airflow-dag-processor
+
+airflow-list:
+	$(COMPOSE_AIRFLOW) exec -T airflow-apiserver airflow dags list
+
+airflow-unpause:
+	$(COMPOSE_AIRFLOW) exec -T airflow-apiserver airflow dags unpause -y "$(DAG_ID)"
+
+airflow-trigger:
+	$(COMPOSE_AIRFLOW) exec -T airflow-apiserver airflow dags unpause -y "$(DAG_ID)"
+	$(COMPOSE_AIRFLOW) exec -T airflow-apiserver airflow dags trigger "$(DAG_ID)"
+
+pipeline-health:
+	bash "$(SCRIPTS)/orchestration/check_pipeline_health.sh"
+	cd "$(REPO_ROOT)" && uv run python monitoring/healthcheck.py || true
+
+test-m5:
+	cd "$(REPO_ROOT)" && uv run pytest tests/unit/test_airflow_dags.py -q
+
+# M5 demo: DAG parse tests → Airflow up → list DAGs → trigger lakehouse DAG.
+m5-demo: sync test-m5 airflow-up
+	@echo "Waiting for Airflow API..."
+	@i=0; while [ $$i -lt 36 ]; do \
+	  if curl -sf "http://127.0.0.1:$${AIRFLOW_UI_PORT:-8080}/api/v2/monitor/health" >/dev/null 2>&1; then break; fi; \
+	  i=$$((i+1)); sleep 5; \
+	done
+	$(MAKE) airflow-list
+	$(MAKE) airflow-trigger DAG_ID=ecommerce_lakehouse
+	@echo "M5 demo: DAG listed and triggered. UI http://127.0.0.1:$${AIRFLOW_UI_PORT:-8080}"
+	@echo "Host processing (if Bronze already landed): make process-bronze && make verify-m4"
+	@echo "M5 demo complete."

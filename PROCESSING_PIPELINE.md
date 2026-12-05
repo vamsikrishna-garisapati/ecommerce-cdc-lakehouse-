@@ -563,6 +563,8 @@ Set a quality warning/metric `scd2_timestamp_adjusted = true` for that version. 
 - Before inserting, test for that key in `customer_history`.
 - Use an Iceberg `MERGE` keyed on `customer_version_key` for inserts and a separate deterministic update of the previously current version.
 - Replaying a version-creating event must not insert another row.
+- Non-tracked attribute updates do not create a history row and therefore leave no `source_event_id` footprint. On force-replay, compare those events against the version that was open at the event timestamp (half-open `[valid_from, valid_to)`), not only against the later `is_current` row. Otherwise a historical no-op can look like a tracked change relative to a newer version and incorrectly grow `customer_history` (often via `scd2_timestamp_adjusted`).
+- Load SCD2 timestamps via timezone-stable values (for example `unix_micros`) and keep the Spark/JVM session in UTC. Naively attaching `tzinfo=UTC` to PySpark `collect()` timestamps is unsafe when the JVM default zone is local (for example `Asia/Kolkata`) and shifts as-of comparisons.
 - A batch that fails after closing the previous version but before inserting the new one must be safe to rerun. The operation should be implemented as a deterministic Spark job with re-check/reconciliation logic, not as an assumption of multi-statement atomicity across two writes.
 - After every run, assert one current version per customer and no overlapping intervals.
 

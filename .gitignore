@@ -12,6 +12,13 @@ secrets/
 data/local/
 volumes/
 logs/
+orchestration/airflow/logs/**
+!orchestration/airflow/logs/.gitkeep
+orchestration/airflow/config/airflow.cfg
+orchestration/airflow/config/airflow.cfg.*
+monitoring/metrics/*.prom
+monitoring/metrics/*.json
+!monitoring/metrics/.gitkeep
 reports/*.json
 !reports/.gitkeep
 .sparkStaging/

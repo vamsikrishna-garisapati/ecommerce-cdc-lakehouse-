@@ -61,6 +61,16 @@ def test_version_key_deterministic():
     assert a != customer_version_key(8, "abc")
 
 
+def test_utc_from_spark_timestamp_accepts_unix_micros():
+    from processing.silver.customer_history import _utc_from_spark_timestamp
+
+    expected = datetime(2026, 12, 1, 8, 41, 43, 636000, tzinfo=UTC)
+    micros = int(expected.timestamp() * 1_000_000)
+    ts = _utc_from_spark_timestamp(micros)
+    assert ts == expected
+    assert ts.utcoffset() == timedelta(0)
+
+
 def test_tracked_change_closes_and_inserts():
     base = {
         "customer_id": 7,
@@ -106,6 +116,75 @@ def test_non_tracked_change_skips_version():
     assert len(plan.inserts) == 1
     assert plan.skipped_no_tracked_change == 1
     assert len(plan.closes) == 0
+
+
+def test_replay_non_tracked_after_later_tracked_does_not_grow():
+    """Force-replay must not treat historical non-tracked updates as new versions."""
+    base = {
+        "customer_id": 7,
+        "name": "Ada",
+        "email": "ada@example.test",
+        "city": "Pune",
+        "created_at": "2026-01-01T00:00:00Z",
+        "state": "MH",
+    }
+    t0 = 1_700_000_000_000
+    e1 = _customer_event(offset=1, op="c", after=base, ts_ms=t0)
+    e2 = _customer_event(
+        offset=2,
+        op="u",
+        before=base,
+        after={**base, "state": "DL"},
+        ts_ms=t0 + 50_000,
+    )
+    e3 = _customer_event(
+        offset=3,
+        op="u",
+        before={**base, "state": "DL"},
+        after={**base, "state": "DL", "city": "Mumbai"},
+        ts_ms=t0 + 100_000,
+    )
+    first = plan_customer_scd2([e1, e2, e3], existing_versions=[])
+    assert len(first.inserts) == 2
+    assert first.skipped_no_tracked_change == 1
+
+    v1, v2 = first.inserts
+    existing = [
+        CustomerVersion(
+            customer_version_key=v1.customer_version_key,
+            customer_id=v1.customer_id,
+            name=v1.name,
+            email=v1.email,
+            city=v1.city,
+            valid_from=v1.valid_from,
+            valid_to=v2.valid_from,
+            is_current=False,
+            is_deleted=False,
+            source_event_id=v1.source_event_id,
+            source_lsn=v1.source_lsn,
+            source_timestamp=v1.source_timestamp,
+            processed_at=v1.processed_at,
+        ),
+        CustomerVersion(
+            customer_version_key=v2.customer_version_key,
+            customer_id=v2.customer_id,
+            name=v2.name,
+            email=v2.email,
+            city=v2.city,
+            valid_from=v2.valid_from,
+            valid_to=None,
+            is_current=True,
+            is_deleted=False,
+            source_event_id=v2.source_event_id,
+            source_lsn=v2.source_lsn,
+            source_timestamp=v2.source_timestamp,
+            processed_at=v2.processed_at,
+        ),
+    ]
+    replay = plan_customer_scd2([e1, e2, e3], existing_versions=existing)
+    assert replay.inserts == []
+    assert replay.closes == []
+    assert not any(w["code"] == "scd2_timestamp_adjusted" for w in replay.warnings)
 
 
 def test_delete_creates_deletion_marker():
